@@ -359,6 +359,21 @@ func main() {
 			Usage:  "source image to tag and push (format: repo:tag)",
 			EnvVar: "PLUGIN_SOURCE_IMAGE",
 		},
+		cli.StringFlag{
+			Name:   "url",
+			Usage:  "JFrog Artifactory URL for OIDC authentication",
+			EnvVar: "PLUGIN_URL",
+		},
+		cli.StringFlag{
+			Name:   "artifactory-oidc-provider-name",
+			Usage:  "JFrog OIDC provider name",
+			EnvVar: "ARTIFACTORY_OIDC_PROVIDER_NAME",
+		},
+		cli.StringFlag{
+			Name:   "artifactory-oidc-project-key",
+			Usage:  "JFrog OIDC project key",
+			EnvVar: "ARTIFACTORY_OIDC_PROJECT_KEY",
+		},
 	}
 
 	if err := app.Run(os.Args); err != nil {
@@ -443,6 +458,12 @@ func run(c *cli.Context) error {
 		},
 		PushOnly:    c.Bool("push-only"),
 		SourceImage: c.String("source-image"),
+		ArtifactoryOIDC: docker.ArtifactoryOIDC{
+			ServerURL:    c.String("url"),
+			IDToken:      os.Getenv("ARTIFACTORY_OIDC_TOKEN"),
+			ProviderName: c.String("artifactory-oidc-provider-name"),
+			ProjectKey:   c.String("artifactory-oidc-project-key"),
+		},
 	}
 
 	if c.Bool("tags.auto") {

@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -87,19 +88,22 @@ type (
 
 	// Plugin defines the Docker plugin parameters.
 	Plugin struct {
-		Login             Login        // Docker login configuration
-		Build             Build        // Docker build configuration
-		Daemon            Daemon       // Docker daemon configuration
-		Cosign            CosignConfig // Cosign signing configuration
-		Dryrun            bool         // Docker push is skipped
-		Cleanup           bool         // Docker purge is enabled
-		CardPath          string       // Card path to write file to
-		ArtifactFile      string       // Artifact path to write file to
-		BaseImageRegistry string       // Docker registry to pull base image
-		BaseImageUsername string       // Docker registry username to pull base image
-		BaseImagePassword string       // Docker registry password to pull base image
-		PushOnly          bool         // Push only mode, skips build process
-		SourceImage       string       // Source image to push (optional)
+		Login             Login           // Docker login configuration
+		Build             Build           // Docker build configuration
+		Daemon            Daemon          // Docker daemon configuration
+		Cosign            CosignConfig    // Cosign signing configuration
+		Dryrun            bool            // Docker push is skipped
+		Cleanup           bool            // Docker purge is enabled
+		CardPath          string          // Card path to write file to
+		ArtifactFile      string          // Artifact path to write file to
+		BaseImageRegistry string          // Docker registry to pull base image
+		BaseImageUsername string          // Docker registry username to pull base image
+		BaseImagePassword string          // Docker registry password to pull base image
+		PushOnly          bool            // Push only mode, skips build process
+		SourceImage       string          // Source image to push (optional)
+		ArtifactoryOIDC   ArtifactoryOIDC // JFrog Artifactory OIDC authentication inputs
+
+		artifactoryOIDC *preparedArtifactoryOIDC // credentials from the JFrog OIDC exchange
 	}
 
 	Card []struct {
@@ -130,8 +134,27 @@ type (
 	}
 )
 
+// runLoginCommand runs a docker login command. Tests replace it to avoid
+// calling the Docker CLI.
+var runLoginCommand = func(cmd *exec.Cmd) ([]byte, error) {
+	return cmd.CombinedOutput()
+}
+
 // Exec executes the plugin step
 func (p Plugin) Exec() error {
+	// Artifactory OIDC keeps the short-lived JFrog token in a private Docker
+	// config directory that is removed when the step ends, including on failure.
+	if p.usesArtifactoryOIDC() {
+		restoreDockerConfig, err := useIsolatedDockerConfig()
+		if err != nil {
+			return err
+		}
+		defer restoreDockerConfig()
+		if err := p.prepareArtifactoryOIDC(context.Background()); err != nil {
+			return err
+		}
+	}
+
 	// start the Docker daemon server
 	if !p.Daemon.Disabled {
 		p.startDaemon()
@@ -156,86 +179,8 @@ func (p Plugin) Exec() error {
 		time.Sleep(time.Second * 1)
 	}
 
-	// for debugging purposes, log the type of authentication
-	// credentials that have been provided.
-	switch {
-	case p.Login.Password != "" && p.Login.Config != "":
-		fmt.Println("Detected registry credentials and registry credentials file")
-	case p.Login.Password != "":
-		fmt.Println("Detected registry credentials")
-	case p.Login.Config != "":
-		fmt.Println("Detected registry credentials file")
-	case p.Login.AccessToken != "":
-		fmt.Println("Detected access token")
-	default:
-		fmt.Println("Registry credentials or Docker config not provided. Guest mode enabled.")
-	}
-
-	// create Auth Config File
-	if p.Login.Config != "" {
-		os.MkdirAll(dockerHome, 0600)
-
-		path := filepath.Join(dockerHome, "config.json")
-		err := os.WriteFile(path, []byte(p.Login.Config), 0600)
-		if err != nil {
-			return fmt.Errorf("Error writing config.json: %s", err)
-		}
-	}
-
-	// instead of writing to config file directly, using docker's login func
-	// is better to integrate with various credential helpers,
-	//	it also handles different registry specific logic in a better way,
-	//	as opposed to config write where different registries need to be addressed differently.
-	//	It handles any changes in the authentication process across different Docker versions.
-
-	if p.BaseImageRegistry != "" {
-		if p.BaseImageUsername == "" {
-			fmt.Printf("Username cannot be empty. The base image connector requires authenticated access. Please either use an authenticated connector, or remove the base image connector.")
-		}
-		if p.BaseImagePassword == "" {
-			fmt.Printf("Password cannot be empty. The base image connector requires authenticated access. Please either use an authenticated connector, or remove the base image connector.")
-		}
-		var baseConnectorLogin Login
-		baseConnectorLogin.Registry = p.BaseImageRegistry
-		baseConnectorLogin.Username = p.BaseImageUsername
-		baseConnectorLogin.Password = p.BaseImagePassword
-
-		cmd := commandLogin(baseConnectorLogin)
-
-		raw, err := cmd.CombinedOutput()
-		if err != nil {
-			out := string(raw)
-			out = strings.Replace(out, "WARNING! Using --password via the CLI is insecure. Use --password-stdin.", "", -1)
-			fmt.Println(out)
-			return fmt.Errorf("Error authenticating base connector: exit status 1")
-		}
-	} else if !p.PushOnly {
-		// Skip base image connector warning in push-only mode (not pulling anything)
-		fmt.Println("\033[33mTo ensure consistent and reliable pipeline execution, we recommend setting up a Base Image Connector.\033[0m\n" +
-			"\033[33mWhile optional at this time, configuring it helps prevent failures caused by Docker Hub's rate limits.\033[0m")
-	}
-
-	// login to the Docker registry
-	if p.Login.Password != "" {
-		cmd := commandLogin(p.Login)
-		raw, err := cmd.CombinedOutput()
-		if err != nil {
-			out := string(raw)
-			out = strings.Replace(out, "WARNING! Using --password via the CLI is insecure. Use --password-stdin.", "", -1)
-			fmt.Println(out)
-			return fmt.Errorf("error authenticating: exit status 1")
-		}
-	} else if p.Login.AccessToken != "" {
-		cmd := commandLoginAccessToken(p.Login, p.Login.AccessToken)
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("error logging in to Docker registry: %s", err)
-		}
-		if strings.Contains(string(output), "Login Succeeded") {
-			fmt.Println("Login successful")
-		} else {
-			return fmt.Errorf("login did not succeed")
-		}
+	if err := p.authenticate(); err != nil {
+		return err
 	}
 
 	// Enforce mutual exclusivity: push-only and dry-run cannot be used together
@@ -368,6 +313,127 @@ func (p Plugin) Exec() error {
 	return nil
 }
 
+// authenticate logs in to the base image registry and the destination
+// registry using the configured credentials.
+func (p Plugin) authenticate() error {
+	if p.artifactoryOIDC != nil {
+		defer func() {
+			p.artifactoryOIDC.Username = ""
+			p.artifactoryOIDC.AccessToken = ""
+		}()
+	}
+
+	// for debugging purposes, log the type of authentication
+	// credentials that have been provided.
+	switch {
+	case p.artifactoryOIDC != nil:
+		fmt.Println("Detected Artifactory OIDC credentials")
+	case p.Login.Password != "" && p.Login.Config != "":
+		fmt.Println("Detected registry credentials and registry credentials file")
+	case p.Login.Password != "":
+		fmt.Println("Detected registry credentials")
+	case p.Login.Config != "":
+		fmt.Println("Detected registry credentials file")
+	case p.Login.AccessToken != "":
+		fmt.Println("Detected access token")
+	default:
+		fmt.Println("Registry credentials or Docker config not provided. Guest mode enabled.")
+	}
+
+	// create Auth Config File
+	if p.Login.Config != "" {
+		os.MkdirAll(dockerHome, 0600)
+
+		path := filepath.Join(dockerHome, "config.json")
+		err := os.WriteFile(path, []byte(p.Login.Config), 0600)
+		if err != nil {
+			return fmt.Errorf("Error writing config.json: %s", err)
+		}
+	}
+
+	// instead of writing to config file directly, using docker's login func
+	// is better to integrate with various credential helpers,
+	//	it also handles different registry specific logic in a better way,
+	//	as opposed to config write where different registries need to be addressed differently.
+	//	It handles any changes in the authentication process across different Docker versions.
+
+	// JFrog credentials already cover a base image registry on the same
+	// origin, so a separate base image login is not needed.
+	skipBaseImageLogin := p.artifactoryOIDC != nil && p.artifactoryOIDC.SameOriginBaseImage
+
+	if p.BaseImageRegistry != "" && !skipBaseImageLogin {
+		if p.BaseImageUsername == "" {
+			fmt.Printf("Username cannot be empty. The base image connector requires authenticated access. Please either use an authenticated connector, or remove the base image connector.")
+		}
+		if p.BaseImagePassword == "" {
+			fmt.Printf("Password cannot be empty. The base image connector requires authenticated access. Please either use an authenticated connector, or remove the base image connector.")
+		}
+		var baseConnectorLogin Login
+		baseConnectorLogin.Registry = p.BaseImageRegistry
+		baseConnectorLogin.Username = p.BaseImageUsername
+		baseConnectorLogin.Password = p.BaseImagePassword
+
+		cmd := commandLogin(baseConnectorLogin)
+
+		raw, err := runLoginCommand(cmd)
+		if err != nil {
+			out := string(raw)
+			out = strings.Replace(out, "WARNING! Using --password via the CLI is insecure. Use --password-stdin.", "", -1)
+			fmt.Println(out)
+			return fmt.Errorf("Error authenticating base connector: exit status 1")
+		}
+	} else if p.BaseImageRegistry == "" && !p.PushOnly {
+		// Skip base image connector warning in push-only mode (not pulling anything)
+		fmt.Println("\033[33mTo ensure consistent and reliable pipeline execution, we recommend setting up a Base Image Connector.\033[0m\n" +
+			"\033[33mWhile optional at this time, configuring it helps prevent failures caused by Docker Hub's rate limits.\033[0m")
+	}
+
+	// login to the JFrog registries with the short-lived OIDC credentials.
+	// The token is passed on stdin so it never appears in the process list.
+	if p.artifactoryOIDC != nil {
+		for _, registry := range p.artifactoryOIDC.Registries {
+			cmd := commandLoginPasswordStdin(
+				Login{Registry: registry, Username: p.artifactoryOIDC.Username},
+				p.artifactoryOIDC.AccessToken,
+			)
+			if _, err := runLoginCommand(cmd); err != nil {
+				fmt.Printf("Failed to authenticate to Artifactory registry %q: %v\n", registry, err)
+				return fmt.Errorf("error authenticating to Artifactory registry %q", registry)
+			}
+		}
+		// docker login writes the token to config.json; keep it owner-only.
+		configPath := filepath.Join(os.Getenv(dockerConfigEnv), "config.json")
+		if err := os.Chmod(configPath, 0600); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("error securing Docker config for JFrog OIDC: %w", err)
+		}
+		return nil
+	}
+
+	// login to the Docker registry
+	if p.Login.Password != "" {
+		cmd := commandLogin(p.Login)
+		raw, err := runLoginCommand(cmd)
+		if err != nil {
+			out := string(raw)
+			out = strings.Replace(out, "WARNING! Using --password via the CLI is insecure. Use --password-stdin.", "", -1)
+			fmt.Println(out)
+			return fmt.Errorf("error authenticating: exit status 1")
+		}
+	} else if p.Login.AccessToken != "" {
+		cmd := commandLoginAccessToken(p.Login, p.Login.AccessToken)
+		output, err := runLoginCommand(cmd)
+		if err != nil {
+			return fmt.Errorf("error logging in to Docker registry: %s", err)
+		}
+		if strings.Contains(string(output), "Login Succeeded") {
+			fmt.Println("Login successful")
+		} else {
+			return fmt.Errorf("login did not succeed")
+		}
+	}
+	return nil
+}
+
 // helper function to set the credentials
 func setDockerAuth(username, password, registry, baseImageUsername,
 	baseImagePassword, baseImageRegistry string) ([]byte, error) {
@@ -418,6 +484,19 @@ func commandLoginAccessToken(login Login, accessToken string) *exec.Cmd {
 		"--password-stdin",
 		login.Registry)
 	cmd.Stdin = strings.NewReader(accessToken)
+	return cmd
+}
+
+// commandLoginPasswordStdin creates a docker login command that reads the
+// password from stdin, so it never appears in the process arguments.
+func commandLoginPasswordStdin(login Login, password string) *exec.Cmd {
+	cmd := exec.Command(
+		dockerExe, "login",
+		"-u", login.Username,
+		"--password-stdin",
+		login.Registry,
+	)
+	cmd.Stdin = strings.NewReader(password)
 	return cmd
 }
 
