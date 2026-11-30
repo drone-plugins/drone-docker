@@ -173,6 +173,11 @@ func main() {
 			EnvVar: "PLUGIN_MULTIPLE_BUILD_ARGS",
 		},
 		cli.BoolFlag{
+			Name:   "build-args-encoded",
+			Usage:  "base64-decode values in PLUGIN_BUILD_ARGS_NEW",
+			EnvVar: "PLUGIN_BUILD_ARGS_ENCODED",
+		},
+		cli.BoolFlag{
 			Name:   "quiet",
 			Usage:  "quiet docker build",
 			EnvVar: "PLUGIN_QUIET",
@@ -373,6 +378,16 @@ func run(c *cli.Context) error {
 		registryType = drone.RegistryType(c.String("registry-type"))
 	}
 
+	argsNew := c.Generic("args-new").(*CustomStringSliceFlag).GetValue()
+	buildArgsEncoded := c.Bool("build-args-encoded")
+	if buildArgsEncoded {
+		decoded, err := decodeEncodedBuildArgs(argsNew)
+		if err != nil {
+			return err
+		}
+		argsNew = decoded
+	}
+
 	plugin := docker.Plugin{
 		Dryrun:  c.Bool("dry-run"),
 		Cleanup: c.BoolT("docker.purge"),
@@ -395,8 +410,9 @@ func run(c *cli.Context) error {
 			Tags:                c.StringSlice("tags"),
 			Args:                c.StringSlice("args"),
 			ArgsEnv:             c.StringSlice("args-from-env"),
-			ArgsNew:             c.Generic("args-new").(*CustomStringSliceFlag).GetValue(),
+			ArgsNew:             argsNew,
 			IsMultipleBuildArgs: c.Bool("plugin-multiple-build-agrs"),
+			BuildArgsEncoded:    buildArgsEncoded,
 			Target:              c.String("target"),
 			Squash:              c.Bool("squash"),
 			Pull:                c.BoolT("pull-image"),
@@ -453,16 +469,16 @@ func run(c *cli.Context) error {
 			tag, err := docker.DefaultTagSuffix(
 				c.String("commit.ref"),
 				c.String("tags.suffix"),
-		)
-		if err != nil {
-			slog.Error("cannot build docker image, invalid semantic version", "commit_ref", c.String("commit.ref"), "error", err)
-			return err
+			)
+			if err != nil {
+				slog.Error("cannot build docker image, invalid semantic version", "commit_ref", c.String("commit.ref"), "error", err)
+				return err
+			}
+			plugin.Build.Tags = tag
+		} else {
+			slog.Info("skipping automated docker build", "commit_ref", c.String("commit.ref"))
+			return nil
 		}
-		plugin.Build.Tags = tag
-	} else {
-		slog.Info("skipping automated docker build", "commit_ref", c.String("commit.ref"))
-		return nil
-	}
 	}
 
 	return plugin.Exec()

@@ -219,7 +219,7 @@ func TestGetProxyValue(t *testing.T) {
 			name: "lowercase takes precedence over uppercase",
 			key:  "no_proxy",
 			envVars: map[string]string{
-				"no_proxy":        "localhost,127.0.0.1",
+				"no_proxy":         "localhost,127.0.0.1",
 				"NO_PROXY":         "*.example.com",
 				"HARNESS_NO_PROXY": "*.local",
 			},
@@ -229,7 +229,7 @@ func TestGetProxyValue(t *testing.T) {
 			name: "lowercase takes precedence over HARNESS",
 			key:  "https_proxy",
 			envVars: map[string]string{
-				"https_proxy":        "https://standard:8080",
+				"https_proxy":         "https://standard:8080",
 				"HARNESS_HTTPS_PROXY": "https://harness:8080",
 			},
 			expected: "https://standard:8080",
@@ -265,5 +265,39 @@ func TestGetProxyValue(t *testing.T) {
 				t.Errorf("getProxyValue(%q) = %q, want %q", tt.key, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestCommandBuildPassesDecodedBuildArg(t *testing.T) {
+	const password = "local-repro,aaa;bbb"
+	cmd := commandBuild(Build{
+		Dockerfile:          "Dockerfile",
+		Context:             ".",
+		TempTag:             "temp",
+		IsMultipleBuildArgs: true,
+		BuildArgsEncoded:    true,
+		ArgsNew:             []string{"ARTIFACTORY_PASSWORD=" + password},
+	})
+	joined := strings.Join(cmd.Args, " ")
+	if !strings.Contains(joined, "--build-arg ARTIFACTORY_PASSWORD="+password) {
+		t.Fatalf("docker build did not receive the decoded arg: %s", joined)
+	}
+}
+
+func TestRedactBuildArgValuesHidesSecret(t *testing.T) {
+	const password = "local-repro,aaa;bbb"
+	args := []string{
+		"docker", "build", "--build-arg", "ARTIFACTORY_PASSWORD=" + password,
+		"--build-arg", "ARTIFACTORY_USERNAME=local-user",
+	}
+	got := strings.Join(redactBuildArgValues(args), " ")
+	if strings.Contains(got, password) || strings.Contains(got, "local-user") {
+		t.Fatalf("redacted command still contains a build arg value: %s", got)
+	}
+	if !strings.Contains(got, "--build-arg ARTIFACTORY_PASSWORD=***") {
+		t.Fatalf("password arg was not redacted: %s", got)
+	}
+	if !strings.Contains(got, "--build-arg ARTIFACTORY_USERNAME=***") {
+		t.Fatalf("username arg was not redacted: %s", got)
 	}
 }
