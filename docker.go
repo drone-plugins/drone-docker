@@ -57,6 +57,7 @@ type (
 		ArgsEnv             []string // Docker build args from env
 		ArgsNew             []string // docker build args which has comma seperated values
 		IsMultipleBuildArgs bool     // env variable for fall back to old build args
+		BuildArgsEncoded    bool     // ArgsNew values were base64-decoded and must not be logged
 		Target              string   // Docker build target
 		Squash              bool     // Docker build squash
 		Pull                bool     // Docker build pull
@@ -296,7 +297,7 @@ func (p Plugin) Exec() error {
 	for _, cmd := range cmds {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		trace(cmd)
+		traceVisible(cmd, p.Build.BuildArgsEncoded)
 
 		err := cmd.Run()
 		if err != nil && isCommandPull(cmd.Args) {
@@ -783,6 +784,36 @@ func writeSSHPrivateKey(key string) (path string, err error) {
 // tag so that it can be extracted and displayed in the logs.
 func trace(cmd *exec.Cmd) {
 	fmt.Fprintf(os.Stdout, "+ %s\n", strings.Join(cmd.Args, " "))
+}
+
+// traceVisible prints the command. When build-arg values were decoded from
+// base64, the docker process still receives them, but the log line shows
+// KEY=*** so a secret is not written to the step log.
+func traceVisible(cmd *exec.Cmd, redactBuildArgs bool) {
+	args := cmd.Args
+	if redactBuildArgs && len(args) > 1 && args[1] == "build" {
+		args = redactBuildArgValues(args)
+	}
+	fmt.Fprintf(os.Stdout, "+ %s\n", strings.Join(args, " "))
+}
+
+func redactBuildArgValues(args []string) []string {
+	out := make([]string, len(args))
+	copy(out, args)
+	for i := 0; i < len(out)-1; i++ {
+		if out[i] == "--build-arg" {
+			out[i+1] = redactBuildArg(out[i+1])
+		}
+	}
+	return out
+}
+
+func redactBuildArg(arg string) string {
+	eq := strings.IndexByte(arg, '=')
+	if eq < 0 {
+		return "***"
+	}
+	return arg[:eq+1] + "***"
 }
 
 func GetDroneDockerExecCmd() string {
