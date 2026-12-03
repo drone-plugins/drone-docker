@@ -388,6 +388,9 @@ func run(c *cli.Context) error {
 		registryType = drone.RegistryType(c.String("registry-type"))
 	}
 
+	artifactoryIDToken := os.Getenv("ARTIFACTORY_OIDC_TOKEN")
+	_ = os.Unsetenv("ARTIFACTORY_OIDC_TOKEN")
+
 	plugin := docker.Plugin{
 		Dryrun:  c.Bool("dry-run"),
 		Cleanup: c.BoolT("docker.purge"),
@@ -460,7 +463,7 @@ func run(c *cli.Context) error {
 		SourceImage: c.String("source-image"),
 		ArtifactoryOIDC: docker.ArtifactoryOIDC{
 			ServerURL:    c.String("url"),
-			IDToken:      os.Getenv("ARTIFACTORY_OIDC_TOKEN"),
+			IDToken:      artifactoryIDToken,
 			ProviderName: c.String("artifactory-oidc-provider-name"),
 			ProjectKey:   c.String("artifactory-oidc-project-key"),
 		},

@@ -60,6 +60,7 @@ func (p *Plugin) artifactoryOIDCInputs() artifactory.Inputs {
 		DockerConfigOverride: p.Login.Config,
 		Username:             p.Login.Username,
 		Password:             p.Login.Password,
+		AccessToken:          p.Login.AccessToken,
 		BaseImageRegistry:    p.BaseImageRegistry,
 		BaseImageUsername:    p.BaseImageUsername,
 		BaseImagePassword:    p.BaseImagePassword,

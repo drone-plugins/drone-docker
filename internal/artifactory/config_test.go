@@ -81,6 +81,10 @@ func TestValidateInputsRejectsConflictingOptions(t *testing.T) {
 			mutate: func(in *Inputs) { in.Password = "password" },
 		},
 		{
+			name:   "destination access token",
+			mutate: func(in *Inputs) { in.AccessToken = "token" },
+		},
+		{
 			name: "same-origin base image credentials",
 			mutate: func(in *Inputs) {
 				in.BaseImageRegistry = "https://JFROG.example.com:443/artifactory"
@@ -119,29 +123,6 @@ func TestValidateInputsAllowsOptionalProjectKey(t *testing.T) {
 	withoutProject := validInputs()
 	if err := ValidateInputs(withoutProject); err != nil {
 		t.Fatalf("ValidateInputs() without project error = %v", err)
-	}
-}
-
-func TestValidateInputsAllowsSameOriginCacheRepositories(t *testing.T) {
-	t.Parallel()
-
-	inputs := validInputs()
-	inputs.CacheRepositories = []string{
-		"jfrog.example.com/team/cache-from",
-		"jfrog.example.com:443/team/cache-to",
-	}
-	if err := ValidateInputs(inputs); err != nil {
-		t.Fatalf("ValidateInputs() error = %v", err)
-	}
-}
-
-func TestValidateInputsAllowsCrossOriginCacheRepository(t *testing.T) {
-	t.Parallel()
-
-	inputs := validInputs()
-	inputs.CacheRepositories = []string{"other.example.com/team/cache"}
-	if err := ValidateInputs(inputs); err != nil {
-		t.Fatalf("ValidateInputs() error = %v", err)
 	}
 }
 

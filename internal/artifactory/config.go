@@ -18,12 +18,11 @@ type Inputs struct {
 	DockerConfigOverride string
 	Username             string
 	Password             string
+	AccessToken          string
 
 	BaseImageRegistry string
 	BaseImageUsername string
 	BaseImagePassword string
-
-	CacheRepositories []string
 }
 
 // HasOIDCInputs reports whether any Artifactory OIDC-specific input was set.
@@ -55,7 +54,7 @@ func ValidateInputs(inputs Inputs) error {
 		return fmt.Errorf("repository is required")
 	}
 	if inputs.DockerConfigOverride != "" || inputs.Username != "" ||
-		inputs.Password != "" {
+		inputs.Password != "" || inputs.AccessToken != "" {
 		return fmt.Errorf("option is incompatible with JFrog OIDC credentials")
 	}
 
@@ -66,14 +65,6 @@ func ValidateInputs(inputs Inputs) error {
 	)
 	if err != nil {
 		return err
-	}
-	for _, cacheRepository := range inputs.CacheRepositories {
-		if _, err := RepositoryMatchesServerOrigin(
-			inputs.ServerURL,
-			cacheRepository,
-		); err != nil {
-			return fmt.Errorf("invalid cache repository: %w", err)
-		}
 	}
 
 	if inputs.BaseImageRegistry == "" {

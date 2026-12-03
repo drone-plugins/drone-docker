@@ -142,7 +142,7 @@ func TestAuthenticateArtifactoryOIDCStopsOnLoginFailure(t *testing.T) {
 	calls := 0
 	stubLoginCommand(t, func(*exec.Cmd) ([]byte, error) {
 		calls++
-		return []byte("response containing secret-access-token"), errors.New("login failed")
+		return []byte("Error response from daemon: Get \"https://jfrog.example.com/v2/\": unauthorized: bad credentials secret-access-token\n"), errors.New("exit status 1")
 	})
 
 	plugin := Plugin{
@@ -152,9 +152,16 @@ func TestAuthenticateArtifactoryOIDCStopsOnLoginFailure(t *testing.T) {
 			AccessToken: "secret-access-token",
 		},
 	}
-	err := plugin.authenticate()
+	var err error
+	printed := captureStdout(t, func() { err = plugin.authenticate() })
 	if err == nil {
 		t.Fatal("authenticate() error = nil, want login error")
+	}
+	if strings.Contains(printed, "secret-access-token") {
+		t.Fatalf("login output exposes token: %q", printed)
+	}
+	if !strings.Contains(printed, "unauthorized: bad credentials ********") {
+		t.Fatalf("login output = %q, want sanitized docker error", printed)
 	}
 	if strings.Contains(err.Error(), "secret-access-token") {
 		t.Fatalf("authenticate() error exposes token: %v", err)
@@ -230,4 +237,53 @@ func TestAuthenticatePreservesNonOIDCMethods(t *testing.T) {
 			t.Fatalf("authenticate() error = %v", err)
 		}
 	})
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdout
+	os.Stdout = writer
+	defer func() { os.Stdout = original }()
+	fn()
+	writer.Close()
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
+}
+
+func TestSanitizedLoginError(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   string
+	}{
+		{
+			name:   "keeps last error line and redacts token",
+			output: "WARNING! something\nError response from daemon: denied: token secret-access-token rejected\n\n",
+			want:   "Error response from daemon: denied: token ******** rejected",
+		},
+		{
+			name:   "empty output",
+			output: " \n\n",
+			want:   "",
+		},
+		{
+			name:   "truncates long line",
+			output: strings.Repeat("a", maxLoginErrorLength+10),
+			want:   strings.Repeat("a", maxLoginErrorLength) + "...",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sanitizedLoginError([]byte(tt.output), "secret-access-token"); got != tt.want {
+				t.Fatalf("sanitizedLoginError() = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

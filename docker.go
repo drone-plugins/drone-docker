@@ -396,8 +396,11 @@ func (p Plugin) authenticate() error {
 				Login{Registry: registry, Username: p.artifactoryOIDC.Username},
 				p.artifactoryOIDC.AccessToken,
 			)
-			if _, err := runLoginCommand(cmd); err != nil {
+			if output, err := runLoginCommand(cmd); err != nil {
 				fmt.Printf("Failed to authenticate to Artifactory registry %q: %v\n", registry, err)
+				if detail := sanitizedLoginError(output, p.artifactoryOIDC.AccessToken); detail != "" {
+					fmt.Printf("docker login: %s\n", detail)
+				}
 				return fmt.Errorf("error authenticating to Artifactory registry %q", registry)
 			}
 		}
@@ -498,6 +501,31 @@ func commandLoginPasswordStdin(login Login, password string) *exec.Cmd {
 	)
 	cmd.Stdin = strings.NewReader(password)
 	return cmd
+}
+
+const maxLoginErrorLength = 256
+
+// sanitizedLoginError returns the last non-empty line of docker login output
+// with the given secrets redacted, trimmed to a bounded length.
+func sanitizedLoginError(output []byte, secrets ...string) string {
+	text := string(output)
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "********")
+		}
+	}
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if len(line) > maxLoginErrorLength {
+			line = line[:maxLoginErrorLength] + "..."
+		}
+		return line
+	}
+	return ""
 }
 
 // helper to check if args match "docker pull <image>"
