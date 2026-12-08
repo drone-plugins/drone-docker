@@ -359,6 +359,21 @@ func main() {
 			Usage:  "source image to tag and push (format: repo:tag)",
 			EnvVar: "PLUGIN_SOURCE_IMAGE",
 		},
+		cli.StringFlag{
+			Name:   "url",
+			Usage:  "JFrog Artifactory URL for OIDC authentication",
+			EnvVar: "PLUGIN_URL",
+		},
+		cli.StringFlag{
+			Name:   "artifactory-oidc-provider-name",
+			Usage:  "JFrog OIDC provider name",
+			EnvVar: "ARTIFACTORY_OIDC_PROVIDER_NAME",
+		},
+		cli.StringFlag{
+			Name:   "artifactory-oidc-project-key",
+			Usage:  "JFrog OIDC project key",
+			EnvVar: "ARTIFACTORY_OIDC_PROJECT_KEY",
+		},
 	}
 
 	if err := app.Run(os.Args); err != nil {
@@ -372,6 +387,9 @@ func run(c *cli.Context) error {
 	if c.String("registry-type") != "" {
 		registryType = drone.RegistryType(c.String("registry-type"))
 	}
+
+	artifactoryIDToken := os.Getenv("ARTIFACTORY_OIDC_TOKEN")
+	_ = os.Unsetenv("ARTIFACTORY_OIDC_TOKEN")
 
 	plugin := docker.Plugin{
 		Dryrun:  c.Bool("dry-run"),
@@ -443,6 +461,12 @@ func run(c *cli.Context) error {
 		},
 		PushOnly:    c.Bool("push-only"),
 		SourceImage: c.String("source-image"),
+		ArtifactoryOIDC: docker.ArtifactoryOIDC{
+			ServerURL:    c.String("url"),
+			IDToken:      artifactoryIDToken,
+			ProviderName: c.String("artifactory-oidc-provider-name"),
+			ProjectKey:   c.String("artifactory-oidc-project-key"),
+		},
 	}
 
 	if c.Bool("tags.auto") {
