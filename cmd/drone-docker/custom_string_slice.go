@@ -34,6 +34,21 @@ func (f *CustomStringSliceFlag) Set(v string) error {
 	return nil
 }
 
+// resolveBuildArgs returns the build args for the multiple-build-args path,
+// whether that path is used, and whether the values came from
+// PLUGIN_BUILD_ARGS_ENCODED. When that variable is unset or empty, the
+// result is the same as without it.
+func resolveBuildArgs(argsNew, argsEncoded []string, isMultipleBuildArgs bool) ([]string, bool, bool, error) {
+	decoded, err := decodeEncodedBuildArgs(argsEncoded)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if len(decoded) == 0 {
+		return argsNew, isMultipleBuildArgs, false, nil
+	}
+	return decoded, true, true, nil
+}
+
 // decodeEncodedBuildArgs base64-decodes each KEY=VALUE entry. The value is the
 // encoded part, so a secret may contain ',' or ';' without being split. The
 // key and the first '=' stay literal; padding '=' stays inside the value.

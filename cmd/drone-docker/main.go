@@ -172,10 +172,11 @@ func main() {
 			Usage:  "plugin multiple build agrs",
 			EnvVar: "PLUGIN_MULTIPLE_BUILD_ARGS",
 		},
-		cli.BoolFlag{
-			Name:   "build-args-encoded",
-			Usage:  "base64-decode values in PLUGIN_BUILD_ARGS_NEW",
+		cli.GenericFlag{
+			Name:   "args-encoded",
+			Usage:  "build args with base64-encoded values, used instead of the other build args when set",
 			EnvVar: "PLUGIN_BUILD_ARGS_ENCODED",
+			Value:  new(CustomStringSliceFlag),
 		},
 		cli.BoolFlag{
 			Name:   "quiet",
@@ -378,14 +379,13 @@ func run(c *cli.Context) error {
 		registryType = drone.RegistryType(c.String("registry-type"))
 	}
 
-	argsNew := c.Generic("args-new").(*CustomStringSliceFlag).GetValue()
-	buildArgsEncoded := c.Bool("build-args-encoded")
-	if buildArgsEncoded {
-		decoded, err := decodeEncodedBuildArgs(argsNew)
-		if err != nil {
-			return err
-		}
-		argsNew = decoded
+	argsNew, isMultipleBuildArgs, buildArgsEncoded, err := resolveBuildArgs(
+		c.Generic("args-new").(*CustomStringSliceFlag).GetValue(),
+		c.Generic("args-encoded").(*CustomStringSliceFlag).GetValue(),
+		c.Bool("plugin-multiple-build-agrs"),
+	)
+	if err != nil {
+		return err
 	}
 
 	plugin := docker.Plugin{
@@ -411,7 +411,7 @@ func run(c *cli.Context) error {
 			Args:                c.StringSlice("args"),
 			ArgsEnv:             c.StringSlice("args-from-env"),
 			ArgsNew:             argsNew,
-			IsMultipleBuildArgs: c.Bool("plugin-multiple-build-agrs"),
+			IsMultipleBuildArgs: isMultipleBuildArgs,
 			BuildArgsEncoded:    buildArgsEncoded,
 			Target:              c.String("target"),
 			Squash:              c.Bool("squash"),

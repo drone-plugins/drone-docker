@@ -57,7 +57,7 @@ type (
 		ArgsEnv             []string // Docker build args from env
 		ArgsNew             []string // docker build args which has comma seperated values
 		IsMultipleBuildArgs bool     // env variable for fall back to old build args
-		BuildArgsEncoded    bool     // ArgsNew values were base64-decoded and must not be logged
+		BuildArgsEncoded    bool     // ArgsNew was decoded from PLUGIN_BUILD_ARGS_ENCODED and must not be logged
 		Target              string   // Docker build target
 		Squash              bool     // Docker build squash
 		Pull                bool     // Docker build pull
