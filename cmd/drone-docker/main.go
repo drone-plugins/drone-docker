@@ -391,6 +391,12 @@ func run(c *cli.Context) error {
 	artifactoryIDToken := os.Getenv("ARTIFACTORY_OIDC_TOKEN")
 	_ = os.Unsetenv("ARTIFACTORY_OIDC_TOKEN")
 
+	argsNew, isMultipleBuildArgs := resolveBuildArgs(
+		c.Generic("args-new").(*CustomStringSliceFlag).GetValue(),
+		c.Bool("plugin-multiple-build-agrs"),
+		os.Environ(),
+	)
+
 	plugin := docker.Plugin{
 		Dryrun:  c.Bool("dry-run"),
 		Cleanup: c.BoolT("docker.purge"),
@@ -413,8 +419,8 @@ func run(c *cli.Context) error {
 			Tags:                c.StringSlice("tags"),
 			Args:                c.StringSlice("args"),
 			ArgsEnv:             c.StringSlice("args-from-env"),
-			ArgsNew:             c.Generic("args-new").(*CustomStringSliceFlag).GetValue(),
-			IsMultipleBuildArgs: c.Bool("plugin-multiple-build-agrs"),
+			ArgsNew:             argsNew,
+			IsMultipleBuildArgs: isMultipleBuildArgs,
 			Target:              c.String("target"),
 			Squash:              c.Bool("squash"),
 			Pull:                c.BoolT("pull-image"),
